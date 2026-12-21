@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wingman-memory"
+version = "0.1.0"
+description = "Local-first memory for AI agents: one SQLite file, an MCP server over stdio, optional sync to a Wingman Protocol handle."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["mcp>=1.2"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+wingman-memory = "wingman_memory.server:main"
+
+[project.urls]
+Homepage = "https://wingmanprotocol.com"
+Source = "https://github.com/RIPRODUCTIONS/wingman-agent-gateway/tree/main/local-memory"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wingman_memory"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"

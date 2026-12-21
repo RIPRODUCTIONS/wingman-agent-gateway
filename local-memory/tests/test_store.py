@@ -1,0 +1,69 @@
+import pytest
+
+from wingman_memory.store import Store
+
+
+@pytest.fixture
+def s(tmp_path):
+    return Store(tmp_path / "m.db")
+
+
+def test_add_get_list_delete(s):
+    a = s.add("first note", ["Work", "work", " todo "])
+    b = s.add("second note")
+    assert a["tags"] == "todo,work"
+    assert s.get(a["id"])["note"] == "first note"
+    assert [m["id"] for m in s.list()] == [b["id"], a["id"]]
+    assert [m["id"] for m in s.list(tag="work")] == [a["id"]]
+    assert s.delete(a["id"]) is True
+    assert s.get(a["id"]) is None
+    assert s.delete(a["id"]) is False
+
+
+def test_empty_note_rejected(s):
+    with pytest.raises(ValueError):
+        s.add("   ")
+
+
+def test_search_ranks_by_overlap_and_survives_fts_syntax(s):
+    s.add("the deploy script restarts the gateway")
+    s.add("buy milk")
+    target = s.add("mortgage calculator api for the estimate page")
+    hits = s.search('mortgage "calculator" AND (api) -estimate*')
+    assert hits and hits[0]["id"] == target["id"]
+    assert s.search("") == []
+    assert s.search("zzzz-nothing") == []
+
+
+def test_search_updates_after_delete(s):
+    m = s.add("unique-word-xyzzy here")
+    assert s.search("xyzzy")
+    s.delete(m["id"])
+    assert s.search("xyzzy") == []
+
+
+def test_token_budget_cuts_results(s):
+    for i in range(20):
+        s.add(f"budget item {i} " + "x" * 200)
+    assert len(s.search("budget", limit=20, token_budget=60)) < 20
+    assert len(s.search("budget", limit=20, token_budget=60)) >= 1
+
+
+def test_context_newest_first_and_empty(s):
+    assert s.context() == "(no memories yet)"
+    s.add("old")
+    s.add("new", ["t"])
+    ctx = s.context()
+    assert ctx.index("new") < ctx.index("old") and "(tags: t)" in ctx
+
+
+def test_upsert_remote_dedupes(s):
+    assert s.upsert_remote(7, "from wingman", None, "2026-12-21T00:00:00Z") is True
+    assert s.upsert_remote(7, "from wingman", None, None) is False
+    assert s.unpushed() == []  # pulled memories are never pushed back
+
+
+def test_file_persists_across_instances(tmp_path):
+    p = tmp_path / "m.db"
+    Store(p).add("survives restart")
+    assert Store(p).search("restart")[0]["note"] == "survives restart"

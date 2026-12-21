@@ -1,0 +1,56 @@
+# wingman-memory: local-first memory for AI agents
+
+An MCP server over stdio that gives your agent durable memory in **one SQLite file on your machine**. It works offline and needs no account. Nothing leaves the machine unless you turn sync on.
+
+- **Local by default.** Memories live in `~/.wingman/memory.db` (or `WINGMAN_MEMORY_DB`). Copy the file to back it up; delete it to forget everything.
+- **Keyword search.** BM25 search over SQLite FTS5, with a token budget so results don't flood the context window.
+- **Optional sync.** If you have a [Wingman Protocol](https://wingmanprotocol.com) handle, `wingman_pull` copies its memories from `GET /resume`, and `wingman_push` sends the local ones you choose to `POST /remember`. Use this when you want the same memory on another machine, in the Dandelion iPhone app or for another agent. Sync runs only when you call one of these tools.
+
+## Install
+
+```bash
+pipx install "git+https://github.com/RIPRODUCTIONS/wingman-agent-gateway#subdirectory=local-memory"
+```
+
+### Claude Code
+```bash
+claude mcp add wingman-memory -- wingman-memory
+```
+
+### Cursor / Claude Desktop (`mcp.json` / `claude_desktop_config.json`)
+```json
+{ "mcpServers": { "wingman-memory": { "command": "wingman-memory" } } }
+```
+
+## Tools
+
+| Tool | What it does | Network |
+|---|---|---|
+| `remember(note, tags?)` | Save a memory | none |
+| `search(query, limit?, token_budget?)` | BM25 keyword search | none |
+| `recent(limit?, tag?)` | Newest memories, optionally one tag | none |
+| `get(memory_id)` / `forget(memory_id)` | Read or delete one memory | none |
+| `context(token_budget?)` | A compact cold-start handoff, newest first | none |
+| `memory_stats()` | File path, counts, whether sync is configured | none |
+| `wingman_pull()` | Copy your handle's memories into the local file | only with sync on |
+| `wingman_push(memory_ids?)` | Send local memories to your handle (default: those not pushed yet) | only with sync on |
+
+## Stay local, or resume from Wingman
+
+| | Stay local | Also resume from Wingman |
+|---|---|---|
+| Setup | Nothing | Set `WINGMAN_HANDLE` and `WINGMAN_SECRET` in the server's env |
+| Where memory lives | The SQLite file only | The SQLite file, plus copies you push to your handle |
+| Works offline | Yes | Yes, except pull and push |
+| Other devices and agents | No | Yes, through `GET /resume` on any client |
+
+A free handle: `POST https://agent.wingmanprotocol.com/agents/register` (see [/start](https://wingmanprotocol.com/start)).
+- **The secret:** it is sent only as an `Authorization: Bearer` header, to the https base URL (`WINGMAN_BASE_URL`, default `https://agent.wingmanprotocol.com`).
+- **Forget:** `forget` deletes only the local copy. Memories already pushed stay on your handle until you delete them there.
+
+## Develop
+
+```bash
+cd local-memory && python -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]" && pytest -q && ruff check .
+```

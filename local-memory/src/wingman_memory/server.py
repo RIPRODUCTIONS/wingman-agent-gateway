@@ -1,0 +1,101 @@
+"""stdio MCP server: local-first memory, with optional sync to a Wingman Protocol handle."""
+
+from __future__ import annotations
+
+try:  # mcp 2.x
+    from mcp.server.mcpserver import MCPServer as _Server
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as _Server
+
+from . import sync
+from .store import Store
+
+mcp = _Server(
+    "wingman-memory",
+    instructions=(
+        "Local-first memory in one SQLite file on this machine. remember/search/recent/get/forget/"
+        "context never touch the network. wingman_pull and wingman_push sync with a Wingman "
+        "Protocol handle only when WINGMAN_HANDLE and WINGMAN_SECRET are set."
+    ),
+)
+_store: Store | None = None
+
+
+def store() -> Store:
+    global _store
+    if _store is None:
+        _store = Store()
+    return _store
+
+
+@mcp.tool()
+def remember(note: str, tags: list[str] | None = None) -> dict:
+    """Save a memory locally. Tags are optional labels for filtering."""
+    return store().add(note, tags)
+
+
+@mcp.tool()
+def search(query: str, limit: int = 10, token_budget: int = 1000) -> list[dict]:
+    """Keyword search (BM25) over your memories, cut to a token budget."""
+    return store().search(query, limit, token_budget)
+
+
+@mcp.tool()
+def recent(limit: int = 20, tag: str | None = None) -> list[dict]:
+    """The newest memories, optionally only those with one tag."""
+    return store().list(limit, tag)
+
+
+@mcp.tool()
+def get(memory_id: int) -> dict:
+    """One memory by id."""
+    m = store().get(memory_id)
+    return m or {"error": f"no memory {memory_id}"}
+
+
+@mcp.tool()
+def forget(memory_id: int) -> dict:
+    """Delete one memory from the local file (does not delete it on Wingman)."""
+    return {"deleted": store().delete(memory_id), "id": memory_id}
+
+
+@mcp.tool()
+def context(token_budget: int = 800) -> str:
+    """A compact cold-start handoff: newest memories first, within the token budget."""
+    return store().context(token_budget)
+
+
+@mcp.tool()
+def memory_stats() -> dict:
+    """Where the file is, how many memories it holds, and whether sync is configured."""
+    s = store().stats()
+    s["sync_configured"] = sync.config() is not None
+    return s
+
+
+@mcp.tool()
+def wingman_pull() -> dict:
+    """Copy your Wingman handle's memories (from GET /resume) into the local file. Needs
+    WINGMAN_HANDLE and WINGMAN_SECRET."""
+    try:
+        return sync.pull(store())
+    except (sync.SyncNotConfigured, RuntimeError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def wingman_push(memory_ids: list[int] | None = None) -> dict:
+    """Send local memories to your Wingman handle (POST /remember). Default: every local memory
+    not pushed yet. Needs WINGMAN_HANDLE and WINGMAN_SECRET."""
+    try:
+        return sync.push(store(), memory_ids)
+    except (sync.SyncNotConfigured, RuntimeError) as e:
+        return {"error": str(e)}
+
+
+def main() -> None:
+    mcp.run()  # stdio
+
+
+if __name__ == "__main__":
+    main()
