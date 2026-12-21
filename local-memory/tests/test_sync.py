@@ -344,9 +344,17 @@ def test_identical_notes_pushed_together_link_in_order(tmp_path, gateway):
 
 
 def test_push_with_a_malformed_newest_item_is_a_clean_error(tmp_path, gateway, monkeypatch):
-    monkeypatch.setattr(sync, "_require_owned", lambda cfg: None)
+    monkeypatch.setattr(sync, "_require_owned", lambda cfg, doing="": None)
     monkeypatch.setattr(sync, "_hosted", lambda cfg, limit: (1, [{"note": "no id"}]))
     s = Store(tmp_path / "m.db")
     s.add("n")
     with pytest.raises(RuntimeError, match="unexpected reply"):
         sync.push(s)
+
+
+def test_pull_refuses_an_unregistered_handle(tmp_path, gateway, monkeypatch):
+    monkeypatch.setenv("WINGMAN_HANDLE", "open")  # anyone can write here
+    s = Store(tmp_path / "m.db")
+    with pytest.raises(RuntimeError, match="Not pulling"):
+        sync.pull(s)
+    assert s.list() == []
