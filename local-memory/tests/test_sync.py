@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import ClassVar
@@ -42,7 +43,10 @@ class _Fake(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n) or b"{}")
         _Fake.seen.append(("POST", self.path, self.headers.get("Authorization"), body))
         # like the real gateway: the note joins the handle's memory, and no id is returned
-        _Fake.remote.append({"id": 100 + len(_Fake.remote), "note": body["note"], "tags": None})
+        now = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())  # the real gateway's format
+        _Fake.remote.append(
+            {"id": 100 + len(_Fake.remote), "note": body["note"], "tags": None, "saved_at": now}
+        )
         self._reply(200, {"saved": True, "handle": body.get("handle")})
 
 
@@ -66,12 +70,13 @@ def test_pull_then_push_round_trip(tmp_path, gateway):
     assert sync.pull(s)["pulled"] == 1
     assert sync.pull(s)["pulled"] == 0  # deduped by remote id
     out = sync.push(s)
-    assert out == {"pushed": 1, "errors": [], "handle": "me"}
+    assert out == {"pushed": 1, "skipped": 0, "errors": [], "handle": "me"}
     post = [x for x in gateway.seen if x[0] == "POST"]
     assert len(post) == 1 and post[0][1] == "/remember"
     assert post[0][2] == f"Bearer {SECRET}"
     assert post[0][3] == {"handle": "me", "note": "local only", "tags": ["a"]}
-    assert "secret" not in post[0][3]
+    assert SECRET not in json.dumps(post[0][3])
+    assert SECRET not in json.dumps(out)
     assert s.get(local["id"])["pushed_at"]
     assert sync.push(s)["pushed"] == 0  # nothing left to push
 
@@ -121,3 +126,134 @@ def test_server_tools_report_sync_off(tmp_path, monkeypatch):
     assert server.memory_stats()["sync_configured"] is False
     assert server.remember("hello from the tool")["note"] == "hello from the tool"
     assert server.search("hello")[0]["note"] == "hello from the tool"
+
+
+def test_older_remote_note_with_same_text_is_not_linked(tmp_path, gateway):
+    # Another device saved "same" long ago; our push of "same" must link to the new copy only.
+    gateway.remote[:] = [{"id": 1, "note": "same", "tags": "other", "saved_at": "2020-01-01 00:00:00"}]
+    s = Store(tmp_path / "m.db")
+    mine = s.add("same", ["mine"])
+    sync.push(s)
+    sync.pull(s)
+    assert s.get(mine["id"])["remote_id"] == 101
+    rows = [m for m in s.list(limit=50) if m["note"] == "same"]
+    assert sorted((m["source"], m["tags"]) for m in rows) == [("local", "mine"), ("wingman", "other")]
+
+
+def test_push_by_id_skips_pulled_and_already_pushed(tmp_path, gateway):
+    s = Store(tmp_path / "m.db")
+    sync.pull(s)
+    pulled = next(m for m in s.list() if m["source"] == "wingman")
+    local = s.add("once")
+    assert sync.push(s, [local["id"]])["pushed"] == 1
+    out = sync.push(s, [local["id"], pulled["id"]])
+    assert (out["pushed"], out["skipped"]) == (0, 2)
+    assert sync.push(s, [local["id"]], force=True)["pushed"] == 1
+
+
+class _Redirect(BaseHTTPRequestHandler):
+    target = ""
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", _Redirect.target + self.path)
+        self.end_headers()
+
+
+def test_redirect_is_refused_and_secret_not_forwarded(monkeypatch):
+    sink = HTTPServer(("127.0.0.1", 0), _Fake)
+    hop = HTTPServer(("127.0.0.1", 0), _Redirect)
+    for srv in (sink, hop):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    _Fake.seen = []
+    _Redirect.target = f"http://localhost:{sink.server_port}"
+    monkeypatch.setenv("WINGMAN_HANDLE", "me")
+    monkeypatch.setenv("WINGMAN_SECRET", SECRET)
+    monkeypatch.setenv("WINGMAN_BASE_URL", f"http://127.0.0.1:{hop.server_port}")
+    try:
+        with pytest.raises(RuntimeError, match="redirect"):
+            sync.pull(Store(":memory:"))
+        assert _Fake.seen == []  # the redirect target never got a request, so never the header
+    finally:
+        sink.shutdown()
+        hop.shutdown()
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "http://localhost.evil.example",
+        "http://127.0.0.1.evil.example",
+        "http://localhost@evil.example",
+        "http://localhostevil.example",
+        "https://user:pw@agent.example",
+        "ftp://localhost",
+        "http://localhost:notaport",
+    ],
+)
+def test_base_url_bypasses_refused(monkeypatch, base):
+    monkeypatch.setenv("WINGMAN_HANDLE", "me")
+    monkeypatch.setenv("WINGMAN_SECRET", SECRET)
+    monkeypatch.setenv("WINGMAN_BASE_URL", base)
+    with pytest.raises(sync.SyncNotConfigured):
+        sync.config()
+
+
+@pytest.mark.parametrize("base", ["https://agent.example", "http://localhost:8080", "http://127.0.0.1:1"])
+def test_base_url_allowed(monkeypatch, base):
+    monkeypatch.setenv("WINGMAN_HANDLE", "me")
+    monkeypatch.setenv("WINGMAN_SECRET", SECRET)
+    monkeypatch.setenv("WINGMAN_BASE_URL", base)
+    assert sync.config()["base"] == base
+
+
+def test_secret_with_control_character_never_echoed(monkeypatch, tmp_path):
+    bad = SECRET + "\nX-Injected: 1"
+    monkeypatch.setenv("WINGMAN_HANDLE", "me")
+    monkeypatch.setenv("WINGMAN_SECRET", bad)
+    monkeypatch.setenv("WINGMAN_MEMORY_DB", str(tmp_path / "srv.db"))
+    from wingman_memory import server
+
+    server._store = None
+    out = server.wingman_pull()
+    assert "error" in out and SECRET not in out["error"]
+    stats = server.memory_stats()
+    assert stats["sync_configured"] is False and SECRET not in json.dumps(stats)
+
+
+@pytest.mark.parametrize("reply", [b"not json", b"[1, 2]", b'{"memory": {"id": 1}}'])
+def test_malformed_gateway_reply_is_a_clean_error(monkeypatch, reply):
+    class _Odd(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+    srv = HTTPServer(("127.0.0.1", 0), _Odd)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("WINGMAN_HANDLE", "me")
+    monkeypatch.setenv("WINGMAN_SECRET", SECRET)
+    monkeypatch.setenv("WINGMAN_BASE_URL", f"http://127.0.0.1:{srv.server_port}")
+    try:
+        with pytest.raises(RuntimeError):
+            sync.pull(Store(":memory:"))
+    finally:
+        srv.shutdown()
+
+
+def test_pull_skips_bad_items(tmp_path, gateway):
+    gateway.remote[:] = [
+        {"id": "x", "note": "a"},
+        {"note": "b"},
+        {"id": 5, "note": 7},
+        {"id": 6, "note": "ok"},
+    ]
+    s = Store(tmp_path / "m.db")
+    assert sync.pull(s) == {"pulled": 1, "already_here_or_skipped": 3, "handle": "me"}

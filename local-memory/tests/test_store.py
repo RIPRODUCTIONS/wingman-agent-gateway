@@ -67,3 +67,25 @@ def test_file_persists_across_instances(tmp_path):
     p = tmp_path / "m.db"
     Store(p).add("survives restart")
     assert Store(p).search("restart")[0]["note"] == "survives restart"
+
+
+def test_tag_filter_is_exact_not_a_wildcard(s):
+    s.add("a", ["x_y"])
+    s.add("b", ["xzy"])
+    assert [m["note"] for m in s.list(tag="x_y")] == ["a"]
+
+
+def test_like_fallback_escapes_wildcards(s):
+    s.fts = False  # exercise the path used when SQLite has no FTS5
+    s.add("progress 50_percent")
+    s.add("progress 50Xpercent")
+    assert [m["note"] for m in s.search("50_percent")] == ["progress 50_percent"]
+    assert s.search(" ".join(f"w{i}" for i in range(500))) == []  # long query capped, no error
+
+
+def test_oversized_single_memory_is_cut_to_budget(s):
+    s.add("x" * 100_000)
+    out = s.context(token_budget=10)
+    assert len(out) < 80 and out.endswith("…")
+    hit = s.search("x" * 10, token_budget=10)
+    assert hit == [] or len(hit[0]["note"]) <= 41

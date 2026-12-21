@@ -55,7 +55,8 @@ def get(memory_id: int) -> dict:
 
 @mcp.tool()
 def forget(memory_id: int) -> dict:
-    """Delete one memory from the local file (does not delete it on Wingman)."""
+    """Delete one memory from the local file. It is not deleted on Wingman, so if it was synced
+    the next wingman_pull brings it back."""
     return {"deleted": store().delete(memory_id), "id": memory_id}
 
 
@@ -69,7 +70,11 @@ def context(token_budget: int = 800) -> str:
 def memory_stats() -> dict:
     """Where the file is, how many memories it holds, and whether sync is configured."""
     s = store().stats()
-    s["sync_configured"] = sync.config() is not None
+    try:
+        s["sync_configured"] = sync.config() is not None
+    except sync.SyncNotConfigured as e:
+        s["sync_configured"] = False
+        s["sync_problem"] = str(e)
     return s
 
 
@@ -84,11 +89,12 @@ def wingman_pull() -> dict:
 
 
 @mcp.tool()
-def wingman_push(memory_ids: list[int] | None = None) -> dict:
+def wingman_push(memory_ids: list[int] | None = None, force: bool = False) -> dict:
     """Send local memories to your Wingman handle (POST /remember). Default: every local memory
-    not pushed yet. Needs WINGMAN_HANDLE and WINGMAN_SECRET."""
+    not pushed yet. Given ids, memories that came from Wingman or were already pushed are skipped
+    unless force is true. Needs WINGMAN_HANDLE and WINGMAN_SECRET."""
     try:
-        return sync.push(store(), memory_ids)
+        return sync.push(store(), memory_ids, force=force)
     except (sync.SyncNotConfigured, RuntimeError) as e:
         return {"error": str(e)}
 

@@ -45,8 +45,9 @@ claude mcp add wingman-memory -- wingman-memory
 | Other devices and agents | No | Yes, through `GET /resume` on any client |
 
 A free handle: `POST https://agent.wingmanprotocol.com/agents/register` (see [/start](https://wingmanprotocol.com/start)).
-- **The secret:** it is sent only as an `Authorization: Bearer` header, to the https base URL (`WINGMAN_BASE_URL`, default `https://agent.wingmanprotocol.com`).
-- **Forget:** `forget` deletes only the local copy. Memories already pushed stay on your handle until you delete them there.
+- **The secret:** it is sent only as an `Authorization: Bearer` header to `WINGMAN_BASE_URL` (default `https://agent.wingmanprotocol.com`), which must be https, or plain http to localhost for testing. Redirects are refused rather than followed, so the header never goes to another host. The secret never appears in a tool result or error message.
+- **Forget:** `forget` deletes only the local copy. A memory already pushed stays on your handle until you delete it there, and the next `wingman_pull` brings it back.
+- **Push:** by default only local memories not pushed yet go. Naming ids skips memories that came from Wingman or were already pushed, unless you pass `force: true`.
 
 ## Develop
 

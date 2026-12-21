@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 DEFAULT_DB = Path.home() / ".wingman" / "memory.db"
 CHARS_PER_TOKEN = 4  # rough budget estimate; good enough to keep context small
+MAX_QUERY_WORDS = 32
+LINK_SKEW = timedelta(minutes=2)  # clock difference allowed between this machine and Wingman
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS memories (
@@ -53,9 +55,24 @@ def _norm_tags(tags) -> str:
     return ",".join(sorted({t.strip().lower() for t in tags if t and t.strip()}))
 
 
+def _parse_ts(value) -> datetime | None:
+    """'2026-12-21T16:31:58Z' (ours) or '2026-12-21 16:28:59' (Wingman, UTC) -> aware datetime."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00").replace(" ", "T", 1))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _like(word: str) -> str:
+    return "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 def _fts_query(text: str) -> str:
     """Turn free text into a safe FTS5 query: each word quoted, OR-joined (BM25 ranks overlap)."""
-    words = re.findall(r"\w+", text, flags=re.UNICODE)
+    words = re.findall(r"\w+", text, flags=re.UNICODE)[:MAX_QUERY_WORDS]
     return " OR ".join(f'"{w}"' for w in words)
 
 
@@ -102,11 +119,20 @@ class Store:
             return False
         # POST /remember returns no id, so a memory we pushed comes back on the next pull with an
         # id we have never seen: link it to the pushed local copy instead of storing it twice.
-        mine = self.db.execute(
-            "SELECT id FROM memories WHERE source='local' AND pushed_at IS NOT NULL "
-            "AND remote_id IS NULL AND note=? ORDER BY id LIMIT 1",
-            ((note or "").strip(),),
-        ).fetchone()
+        # Only a remote copy saved at or after our push (less clock skew) can be ours; an older one
+        # with the same text came from somewhere else and is kept as its own memory.
+        saved = _parse_ts(created_at)
+        mine = None
+        if saved is not None:
+            for row in self.db.execute(
+                "SELECT id, pushed_at FROM memories WHERE source='local' AND pushed_at IS NOT NULL "
+                "AND remote_id IS NULL AND note=? ORDER BY id",
+                ((note or "").strip(),),
+            ):
+                pushed = _parse_ts(row["pushed_at"])
+                if pushed is not None and saved >= pushed - LINK_SKEW:
+                    mine = row
+                    break
         if mine:
             self.db.execute("UPDATE memories SET remote_id=? WHERE id=?", (remote_id, mine["id"]))
             self.db.commit()
@@ -124,8 +150,8 @@ class Store:
         if tag:
             t = _norm_tags(tag)
             rows = self.db.execute(
-                "SELECT * FROM memories WHERE ','||tags||',' LIKE ? ORDER BY id DESC LIMIT ?",
-                (f"%,{t},%", limit),
+                "SELECT * FROM memories WHERE instr(','||tags||',', ?) > 0 ORDER BY id DESC LIMIT ?",
+                (f",{t},", limit),
             )
         else:
             rows = self.db.execute("SELECT * FROM memories ORDER BY id DESC LIMIT ?", (limit,))
@@ -149,9 +175,9 @@ class Store:
                 (q, limit),
             )
         else:
-            words = re.findall(r"\w+", query)
-            where = " OR ".join("note LIKE ? OR tags LIKE ?" for _ in words)
-            args = [a for w in words for a in (f"%{w}%", f"%{w}%")]
+            words = re.findall(r"\w+", query)[:MAX_QUERY_WORDS]
+            where = " OR ".join("note LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\'" for _ in words)
+            args = [a for w in words for a in (_like(w), _like(w))]
             rows = self.db.execute(
                 f"SELECT * FROM memories WHERE {where} ORDER BY id DESC LIMIT ?", (*args, limit)
             )
@@ -182,6 +208,9 @@ def _within_budget(items: list[dict], token_budget: int) -> list[dict]:
         cost = len(m["note"]) + len(m["tags"]) + 16
         if out and used + cost > budget:
             break
+        if not out and cost > budget:  # one oversized memory: cut it to fit instead of overflowing
+            m = dict(m, note=m["note"][: max(0, budget - len(m["tags"]) - 17)] + "…", truncated=True)
+            cost = budget
         out.append(m)
         used += cost
     return out

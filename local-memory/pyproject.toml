@@ -9,7 +9,7 @@ description = "Local-first memory for AI agents: one SQLite file, an MCP server 
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-dependencies = ["mcp>=1.2"]
+dependencies = ["mcp>=1.30"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
