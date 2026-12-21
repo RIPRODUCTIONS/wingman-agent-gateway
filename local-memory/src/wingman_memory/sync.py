@@ -14,6 +14,9 @@ import urllib.request
 from .store import Store
 
 DEFAULT_BASE = "https://agent.wingmanprotocol.com"
+# The gateway keeps the newest 50 memories per handle and deletes older ones on each insert
+# (MAX_RECALL_PER_HANDLE). push() never sends a memory that would push one off the handle.
+HOSTED_CAP = 50
 TIMEOUT_S = 20
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
@@ -116,12 +119,22 @@ def _request(cfg: dict, method: str, path: str, body: dict | None = None) -> dic
     return out
 
 
+def _hosted(cfg: dict, limit: int) -> tuple[int, list]:
+    """GET /remember/{handle}: the handle's memories, newest first (at most HOSTED_CAP), and the
+    total it holds."""
+    path = f"/remember/{urllib.parse.quote(cfg['handle'], safe='')}?limit={int(limit)}"
+    data = _request(cfg, "GET", path)
+    memories, total = data.get("memories"), data.get("total")
+    if not isinstance(memories, list) or not isinstance(total, int):
+        raise RuntimeError("Wingman sent an unexpected reply for its memory list")  # noqa: TRY004
+    return total, memories
+
+
 def pull(store: Store) -> dict:
-    """Copy the handle's memories from GET /resume into the local file (dedupe by remote id)."""
+    """Copy every memory the handle holds (up to HOSTED_CAP) into the local file, deduped by
+    remote id."""
     cfg = _require()
-    memory = _request(cfg, "GET", "/resume").get("memory") or []
-    if not isinstance(memory, list):
-        raise RuntimeError("Wingman sent an unexpected /resume reply (memory is not a list)")  # noqa: TRY004
+    total, memory = _hosted(cfg, HOSTED_CAP)
     added = skipped = 0
     for m in memory:
         try:
@@ -136,34 +149,54 @@ def pull(store: Store) -> dict:
             added += 1
         else:
             skipped += 1
-    return {"pulled": added, "already_here_or_skipped": skipped, "handle": cfg["handle"]}
+    return {
+        "pulled": added,
+        "already_here_or_skipped": skipped,
+        "hosted_total": total,
+        "handle": cfg["handle"],
+    }
 
 
 def push(store: Store, ids: list[int] | None = None, force: bool = False) -> dict:
     """Send local memories to POST /remember: by default every local one not pushed yet. With ids,
-    only those; one that came from Wingman or was already pushed is skipped unless force=True."""
+    only those; one that came from Wingman or was already pushed is skipped unless force=True.
+    Never sends more than the handle has room for: past HOSTED_CAP the gateway would delete the
+    handle's oldest memories, so those are held back and reported instead."""
     cfg = _require()
-    items = [store.get(i) for i in ids] if ids else store.unpushed()
-    pushed, skipped, errors = 0, 0, []
-    for m in items:
-        if not m:
-            continue
-        if not force and (m["source"] != "local" or m["pushed_at"] or m["remote_id"] is not None):
-            skipped += 1
-            continue
-        body = {"handle": cfg["handle"], "note": m["note"]}
-        if m["tags"]:
-            body["tags"] = m[
-                "tags"
-            ]  # comma-joined: the gateway stores str(tags), so a list would land as "['a']"
-        try:
-            res = _request(cfg, "POST", "/remember", body)
-        except RuntimeError as e:
-            errors.append({"id": m["id"], "error": str(e)})
-            continue
-        if res.get("saved"):
-            store.mark_pushed(m["id"])
-            pushed += 1
-        else:
-            errors.append({"id": m["id"], "error": "not saved"})
-    return {"pushed": pushed, "skipped": skipped, "errors": errors, "handle": cfg["handle"]}
+    items = [m for m in ([store.get(i) for i in ids] if ids else store.unpushed()) if m]
+    todo = [
+        m
+        for m in items
+        if force or (m["source"] == "local" and not m["pushed_at"] and m["remote_id"] is None)
+    ]
+    out = {"pushed": 0, "skipped": len(items) - len(todo), "held_back": 0, "errors": []}
+    if todo:
+        total, newest = _hosted(cfg, 1)
+        floor = int(newest[0]["id"]) if newest and isinstance(newest[0], dict) else 0
+        for m in todo:
+            if total >= HOSTED_CAP:
+                out["held_back"] += 1
+                continue
+            body = {"handle": cfg["handle"], "note": m["note"]}
+            if m["tags"]:
+                body["tags"] = m["tags"]  # comma-joined: the gateway stores str(tags)
+            try:
+                res = _request(cfg, "POST", "/remember", body)
+            except RuntimeError as e:
+                out["errors"].append({"id": m["id"], "error": str(e)})
+                continue
+            if res.get("saved"):
+                store.mark_pushed(m["id"], floor)
+                out["pushed"] += 1
+                t = res.get("total_memories")
+                total = t if isinstance(t, int) else total + 1
+            else:
+                out["errors"].append({"id": m["id"], "error": "not saved"})
+        out["hosted_total"] = total
+    if out["held_back"]:
+        out["note"] = (
+            f"Your handle keeps its newest {HOSTED_CAP} memories, so pushing more would delete older "
+            "ones there. Held back instead: delete some on the handle, then push again."
+        )
+    out["handle"] = cfg["handle"]
+    return out

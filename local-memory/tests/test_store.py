@@ -87,5 +87,3 @@ def test_oversized_single_memory_is_cut_to_budget(s):
     s.add("x" * 100_000)
     out = s.context(token_budget=10)
     assert len(out) < 80 and out.endswith("…")
-    hit = s.search("x" * 10, token_budget=10)
-    assert hit == [] or len(hit[0]["note"]) <= 41

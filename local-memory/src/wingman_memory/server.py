@@ -80,7 +80,8 @@ def memory_stats() -> dict:
 
 @mcp.tool()
 def wingman_pull() -> dict:
-    """Copy your Wingman handle's memories (from GET /resume) into the local file. Needs
+    """Copy every memory your Wingman handle holds (GET /remember/{handle}, at most 50) into the
+    local file. Needs
     WINGMAN_HANDLE and WINGMAN_SECRET."""
     try:
         return sync.pull(store())
@@ -92,7 +93,8 @@ def wingman_pull() -> dict:
 def wingman_push(memory_ids: list[int] | None = None, force: bool = False) -> dict:
     """Send local memories to your Wingman handle (POST /remember). Default: every local memory
     not pushed yet. Given ids, memories that came from Wingman or were already pushed are skipped
-    unless force is true. Needs WINGMAN_HANDLE and WINGMAN_SECRET."""
+    unless force is true. The handle keeps its newest 50 memories, so anything that would push an
+    older one off is held back and reported, never sent. Needs WINGMAN_HANDLE and WINGMAN_SECRET."""
     try:
         return sync.push(store(), memory_ids, force=force)
     except (sync.SyncNotConfigured, RuntimeError) as e:

@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import ClassVar
@@ -13,6 +14,10 @@ from wingman_memory import sync
 from wingman_memory.store import Store
 
 SECRET = "wp_agent_test_not_real"
+
+
+def _newest_first(m):
+    return -m["id"] if isinstance(m.get("id"), int) else 0
 
 
 class _Fake(BaseHTTPRequestHandler):
@@ -36,18 +41,27 @@ class _Fake(BaseHTTPRequestHandler):
         _Fake.seen.append(("GET", self.path, self.headers.get("Authorization"), None))
         if self.headers.get("Authorization") != f"Bearer {SECRET}":
             return self._reply(401, {"error": "unauthorized"})
-        self._reply(200, {"handle": "me", "memory": _Fake.remote})
+        url = urllib.parse.urlsplit(self.path)
+        if url.path != "/remember/me":
+            return self._reply(404, {"error": "not found"})
+        limit = int(urllib.parse.parse_qs(url.query).get("limit", ["10"])[0])
+        newest = sorted(_Fake.remote, key=_newest_first)
+        self._reply(200, {"handle": "me", "total": len(newest), "memories": newest[:limit]})
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
         _Fake.seen.append(("POST", self.path, self.headers.get("Authorization"), body))
-        # like the real gateway: the note joins the handle's memory, and no id is returned
+        # Like the real gateway: tags stored as str(tags), only the newest 50 kept (older ones are
+        # deleted on insert), and the reply carries the new total but no id.
         now = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())  # the real gateway's format
+        tags = body.get("tags")
+        nid = max([100] + [m["id"] for m in _Fake.remote if isinstance(m.get("id"), int)]) + 1
         _Fake.remote.append(
-            {"id": 100 + len(_Fake.remote), "note": body["note"], "tags": None, "saved_at": now}
+            {"id": nid, "note": body["note"], "tags": None if tags is None else str(tags), "saved_at": now}
         )
-        self._reply(200, {"saved": True, "handle": body.get("handle")})
+        _Fake.remote[:] = sorted(_Fake.remote, key=_newest_first)[:50]
+        self._reply(200, {"saved": True, "handle": body.get("handle"), "total_memories": len(_Fake.remote)})
 
 
 @pytest.fixture
@@ -70,7 +84,7 @@ def test_pull_then_push_round_trip(tmp_path, gateway):
     assert sync.pull(s)["pulled"] == 1
     assert sync.pull(s)["pulled"] == 0  # deduped by remote id
     out = sync.push(s)
-    assert out == {"pushed": 1, "skipped": 0, "errors": [], "handle": "me"}
+    assert out == {"pushed": 1, "skipped": 0, "held_back": 0, "errors": [], "hosted_total": 2, "handle": "me"}
     post = [x for x in gateway.seen if x[0] == "POST"]
     assert len(post) == 1 and post[0][1] == "/remember"
     assert post[0][2] == f"Bearer {SECRET}"
@@ -224,7 +238,9 @@ def test_secret_with_control_character_never_echoed(monkeypatch, tmp_path):
     assert stats["sync_configured"] is False and SECRET not in json.dumps(stats)
 
 
-@pytest.mark.parametrize("reply", [b"not json", b"[1, 2]", b'{"memory": {"id": 1}}'])
+@pytest.mark.parametrize(
+    "reply", [b"not json", b"[1, 2]", b'{"memories": {"id": 1}, "total": 1}', b'{"memories": []}']
+)
 def test_malformed_gateway_reply_is_a_clean_error(monkeypatch, reply):
     class _Odd(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -256,4 +272,41 @@ def test_pull_skips_bad_items(tmp_path, gateway):
         {"id": 6, "note": "ok"},
     ]
     s = Store(tmp_path / "m.db")
-    assert sync.pull(s) == {"pulled": 1, "already_here_or_skipped": 3, "handle": "me"}
+    assert sync.pull(s) == {"pulled": 1, "already_here_or_skipped": 3, "hosted_total": 4, "handle": "me"}
+
+
+def test_push_never_evicts_hosted_memories(tmp_path, gateway):
+    # The gateway keeps 50 per handle and deletes the oldest on insert: push must stop at the cap.
+    gateway.remote[:] = [
+        {"id": i, "note": f"hosted {i}", "tags": None, "saved_at": "2026-12-01 00:00:00"}
+        for i in range(1, 49)
+    ]
+    s = Store(tmp_path / "m.db")
+    for i in range(5):
+        s.add(f"local {i}")
+    out = sync.push(s)
+    assert (out["pushed"], out["held_back"], out["hosted_total"]) == (2, 3, 50)
+    assert "newest 50" in out["note"]
+    assert {m["id"] for m in gateway.remote} >= set(range(1, 49))  # nothing hosted was lost
+    assert len(s.unpushed()) == 3  # held back, still waiting
+
+
+def test_link_does_not_depend_on_the_local_clock(tmp_path, gateway, monkeypatch):
+    from wingman_memory import store as store_mod
+
+    fast = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+    monkeypatch.setattr(store_mod, "_now", lambda: fast)  # this machine's clock is an hour ahead
+    s = Store(tmp_path / "m.db")
+    s.add("clock skew note")
+    sync.push(s)
+    sync.pull(s)
+    assert [m["note"] for m in s.list(limit=50)].count("clock skew note") == 1
+
+
+def test_tags_survive_a_round_trip_to_another_device(tmp_path, gateway):
+    a = Store(tmp_path / "a.db")
+    a.add("tagged", ["alpha", "beta"])
+    sync.push(a)
+    b = Store(tmp_path / "b.db")
+    sync.pull(b)
+    assert [m["note"] for m in b.list(tag="alpha")] == ["tagged"]

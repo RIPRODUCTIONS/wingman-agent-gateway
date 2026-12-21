@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS memories (
     created_at  TEXT NOT NULL,
     source      TEXT NOT NULL DEFAULT 'local',   -- 'local' | 'wingman'
     remote_id   INTEGER,                          -- id on the Wingman gateway, once synced
-    pushed_at   TEXT
+    pushed_at   TEXT,
+    push_floor  INTEGER                           -- newest remote id on the handle when pushed
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_remote ON memories(remote_id)
     WHERE remote_id IS NOT NULL;
@@ -85,6 +86,9 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(_SCHEMA)
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(memories)")}
+        if "push_floor" not in cols:  # files made by 0.1.0 before this column existed
+            self.db.execute("ALTER TABLE memories ADD COLUMN push_floor INTEGER")
         try:
             self.db.executescript(_FTS)
             self.fts = True
@@ -109,8 +113,10 @@ class Store:
         self.db.commit()
         return cur.rowcount > 0
 
-    def mark_pushed(self, memory_id: int) -> None:
-        self.db.execute("UPDATE memories SET pushed_at=? WHERE id=?", (_now(), int(memory_id)))
+    def mark_pushed(self, memory_id: int, floor: int | None = None) -> None:
+        self.db.execute(
+            "UPDATE memories SET pushed_at=?, push_floor=? WHERE id=?", (_now(), floor, int(memory_id))
+        )
         self.db.commit()
 
     def upsert_remote(self, remote_id: int, note: str, tags, created_at: str | None) -> bool:
@@ -119,20 +125,25 @@ class Store:
             return False
         # POST /remember returns no id, so a memory we pushed comes back on the next pull with an
         # id we have never seen: link it to the pushed local copy instead of storing it twice.
-        # Only a remote copy saved at or after our push (less clock skew) can be ours; an older one
-        # with the same text came from somewhere else and is kept as its own memory.
+        # Only a remote copy created after our push can be ours. push() records the newest remote id
+        # on the handle just before sending (push_floor), so a higher id is newer whatever the
+        # clocks say; an older note with the same text came from elsewhere and stays its own memory.
+        # Rows pushed without a floor fall back to comparing times, allowing some clock skew.
         saved = _parse_ts(created_at)
         mine = None
-        if saved is not None:
-            for row in self.db.execute(
-                "SELECT id, pushed_at FROM memories WHERE source='local' AND pushed_at IS NOT NULL "
-                "AND remote_id IS NULL AND note=? ORDER BY id",
-                ((note or "").strip(),),
-            ):
+        for row in self.db.execute(
+            "SELECT id, pushed_at, push_floor FROM memories WHERE source='local' "
+            "AND pushed_at IS NOT NULL AND remote_id IS NULL AND note=? ORDER BY id",
+            ((note or "").strip(),),
+        ):
+            if row["push_floor"] is not None:
+                ours = remote_id > row["push_floor"]
+            else:
                 pushed = _parse_ts(row["pushed_at"])
-                if pushed is not None and saved >= pushed - LINK_SKEW:
-                    mine = row
-                    break
+                ours = saved is not None and pushed is not None and saved >= pushed - LINK_SKEW
+            if ours:
+                mine = row
+                break
         if mine:
             self.db.execute("UPDATE memories SET remote_id=? WHERE id=?", (remote_id, mine["id"]))
             self.db.commit()
