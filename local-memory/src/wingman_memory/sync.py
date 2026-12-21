@@ -137,7 +137,7 @@ def _hosted(cfg: dict, limit: int) -> tuple[int, list]:
     return total, memories
 
 
-def _require_owned(cfg: dict) -> None:
+def _require_owned(cfg: dict, doing: str = "pushing") -> None:
     """Refuse to push to a handle anyone can read. The gateway lets an unregistered handle be
     written with any secret and read by anyone, so a mistyped WINGMAN_HANDLE would publish every
     note. A registered handle refuses a wrong secret: ask with a random one and expect 401/403."""
@@ -149,8 +149,8 @@ def _require_owned(cfg: dict) -> None:
             return
         raise
     raise RuntimeError(
-        f"Not pushing: the handle {cfg['handle']!r} is not registered, so anyone could read what is "
-        "sent to it. Check WINGMAN_HANDLE, or register the handle first."
+        f"Not {doing}: the handle {cfg['handle']!r} is not registered, so anyone can read and write "
+        "it. Check WINGMAN_HANDLE, or register the handle first."
     )
 
 
@@ -162,6 +162,9 @@ def pull(store: Store) -> dict:
     """Copy every memory the handle holds (up to HOSTED_CAP) into the local file, deduped by
     remote id."""
     cfg = _require()
+    # An unregistered handle is open to anyone, so its notes may be a stranger's (even text meant
+    # to steer the model reading context()). Only pull from a handle that is really yours.
+    _require_owned(cfg, "pulling")
     total, memory = _hosted(cfg, HOSTED_CAP)
     added = skipped = 0
     for m in sorted(memory, key=_by_remote_id):  # oldest first, so twins link in push order
@@ -199,7 +202,7 @@ def push(store: Store, ids: list[int] | None = None, force: bool = False) -> dic
     ]
     out = {"pushed": 0, "skipped": len(items) - len(todo), "held_back": 0, "errors": []}
     if todo:
-        _require_owned(cfg)
+        _require_owned(cfg, "pushing")
         total, newest = _hosted(cfg, 1)
         try:
             floor = int(newest[0]["id"]) if newest else 0

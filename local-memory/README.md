@@ -47,7 +47,7 @@ claude mcp add wingman-memory -- wingman-memory
 A free handle: `POST https://agent.wingmanprotocol.com/agents/register` (see [/start](https://wingmanprotocol.com/start)).
 - **The secret:** it is sent only as an `Authorization: Bearer` header to `WINGMAN_BASE_URL` (default `https://agent.wingmanprotocol.com`), which must be https, or plain http to localhost for testing. Redirects are refused rather than followed, so the header never goes to another host. The secret never appears in a tool result or error message.
 - **Forget:** `forget` deletes only the local copy. A memory already pushed stays on your handle (the gateway has no delete for these notes today; a handle drops its oldest only when a 51st arrives), and the next `wingman_pull` brings it back.
-- **Push safety:** `wingman_push` refuses a handle that is not registered (anyone could read it), and holds back what would push a memory off a full handle. Another device writing at the same moment can still push one off. The gateway keeps the first 120 characters of a note's tags.
+- **Sync safety:** `wingman_pull` and `wingman_push` refuse a handle that is not registered (anyone can read and write it), and `wingman_push` holds back what would push a memory off a full handle. Another device writing at the same moment can still push one off. The gateway keeps the first 120 characters of a note's tags.
 - **Push:** by default only local memories not pushed yet go. Naming ids skips memories that came from Wingman or were already pushed, unless you pass `force: true`.
 
 ## Develop
