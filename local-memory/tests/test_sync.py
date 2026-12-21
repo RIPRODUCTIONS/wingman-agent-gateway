@@ -74,7 +74,7 @@ def test_pull_then_push_round_trip(tmp_path, gateway):
     post = [x for x in gateway.seen if x[0] == "POST"]
     assert len(post) == 1 and post[0][1] == "/remember"
     assert post[0][2] == f"Bearer {SECRET}"
-    assert post[0][3] == {"handle": "me", "note": "local only", "tags": ["a"]}
+    assert post[0][3] == {"handle": "me", "note": "local only", "tags": "a"}
     assert SECRET not in json.dumps(post[0][3])
     assert SECRET not in json.dumps(out)
     assert s.get(local["id"])["pushed_at"]

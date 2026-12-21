@@ -153,7 +153,9 @@ def push(store: Store, ids: list[int] | None = None, force: bool = False) -> dic
             continue
         body = {"handle": cfg["handle"], "note": m["note"]}
         if m["tags"]:
-            body["tags"] = m["tags"].split(",")
+            body["tags"] = m[
+                "tags"
+            ]  # comma-joined: the gateway stores str(tags), so a list would land as "['a']"
         try:
             res = _request(cfg, "POST", "/remember", body)
         except RuntimeError as e:
