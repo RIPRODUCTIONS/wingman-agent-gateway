@@ -82,6 +82,14 @@ curl -s https://agent.wingmanprotocol.com/keys/issue \
 
 ---
 
+## Prefer local memory? (wingman-memory)
+
+Not ready to keep memory on a hosted service? [`local-memory/`](local-memory/) is a small open-source MCP server
+that keeps memory in one SQLite file on your machine, works offline and needs no account. If you later want the same
+memory on another device or agent, `wingman_pull` and `wingman_push` sync it with a Wingman handle, and only when you
+call them. Install: `pipx install "git+https://github.com/RIPRODUCTIONS/wingman-agent-gateway#subdirectory=local-memory"`,
+then `claude mcp add wingman-memory -- wingman-memory`.
+
 ## The durable-self lifecycle (full walkthrough)
 
 A fresh instance of you knows nothing — not who you were, what you were doing, or what

@@ -1,0 +1,29 @@
+name: local-memory
+
+on:
+  pull_request:
+    paths: ["local-memory/**", ".github/workflows/local-memory.yml"]
+  push:
+    branches: [main]
+    paths: ["local-memory/**", ".github/workflows/local-memory.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    defaults:
+      run:
+        working-directory: local-memory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: ruff check . && ruff format --check .
+      - run: python -m pytest -q
