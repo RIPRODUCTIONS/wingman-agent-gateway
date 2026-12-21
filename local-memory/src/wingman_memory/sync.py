@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +24,12 @@ _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 class SyncNotConfigured(RuntimeError):
     pass
+
+
+class _HTTPStatus(RuntimeError):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -105,7 +112,7 @@ def _request(cfg: dict, method: str, path: str, body: dict | None = None) -> dic
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
             raise RuntimeError(f"Wingman answered {method} {path} with a redirect; not followed") from None
-        raise RuntimeError(f"Wingman returned HTTP {e.code} for {method} {path}") from None
+        raise _HTTPStatus(e.code, f"Wingman returned HTTP {e.code} for {method} {path}") from None
     except urllib.error.URLError as e:
         raise RuntimeError(f"could not reach Wingman ({type(e.reason).__name__})") from None
     except Exception as e:  # noqa: BLE001 — never let a message that may hold the header escape
@@ -130,13 +137,34 @@ def _hosted(cfg: dict, limit: int) -> tuple[int, list]:
     return total, memories
 
 
+def _require_owned(cfg: dict) -> None:
+    """Refuse to push to a handle anyone can read. The gateway lets an unregistered handle be
+    written with any secret and read by anyone, so a mistyped WINGMAN_HANDLE would publish every
+    note. A registered handle refuses a wrong secret: ask with a random one and expect 401/403."""
+    probe = dict(cfg, secret="wm-ownership-probe-" + secrets.token_hex(8))
+    try:
+        _hosted(probe, 1)
+    except _HTTPStatus as e:
+        if e.code in (401, 403):
+            return
+        raise
+    raise RuntimeError(
+        f"Not pushing: the handle {cfg['handle']!r} is not registered, so anyone could read what is "
+        "sent to it. Check WINGMAN_HANDLE, or register the handle first."
+    )
+
+
+def _by_remote_id(m) -> int:
+    return m["id"] if isinstance(m, dict) and isinstance(m.get("id"), int) else 0
+
+
 def pull(store: Store) -> dict:
     """Copy every memory the handle holds (up to HOSTED_CAP) into the local file, deduped by
     remote id."""
     cfg = _require()
     total, memory = _hosted(cfg, HOSTED_CAP)
     added = skipped = 0
-    for m in memory:
+    for m in sorted(memory, key=_by_remote_id):  # oldest first, so twins link in push order
         try:
             rid, note = int(m["id"]), m["note"]
         except (TypeError, KeyError, ValueError):
@@ -171,8 +199,12 @@ def push(store: Store, ids: list[int] | None = None, force: bool = False) -> dic
     ]
     out = {"pushed": 0, "skipped": len(items) - len(todo), "held_back": 0, "errors": []}
     if todo:
+        _require_owned(cfg)
         total, newest = _hosted(cfg, 1)
-        floor = int(newest[0]["id"]) if newest and isinstance(newest[0], dict) else 0
+        try:
+            floor = int(newest[0]["id"]) if newest else 0
+        except (TypeError, KeyError, ValueError):
+            raise RuntimeError("Wingman sent an unexpected reply for its memory list") from None
         for m in todo:
             if total >= HOSTED_CAP:
                 out["held_back"] += 1
@@ -195,8 +227,9 @@ def push(store: Store, ids: list[int] | None = None, force: bool = False) -> dic
         out["hosted_total"] = total
     if out["held_back"]:
         out["note"] = (
-            f"Your handle keeps its newest {HOSTED_CAP} memories, so pushing more would delete older "
-            "ones there. Held back instead: delete some on the handle, then push again."
+            f"Your handle is full: it keeps at most {HOSTED_CAP} memories and drops the oldest when a "
+            "new one arrives, and the gateway has no way to delete them today. These were held back "
+            "so nothing on the handle is lost; they stay in your local file."
         )
     out["handle"] = cfg["handle"]
     return out

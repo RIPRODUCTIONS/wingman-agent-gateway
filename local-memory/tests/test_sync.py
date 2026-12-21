@@ -39,6 +39,8 @@ class _Fake(BaseHTTPRequestHandler):
 
     def do_GET(self):
         _Fake.seen.append(("GET", self.path, self.headers.get("Authorization"), None))
+        if self.path.startswith("/remember/open"):  # an unregistered handle: readable by anyone
+            return self._reply(200, {"handle": "open", "total": 0, "memories": []})
         if self.headers.get("Authorization") != f"Bearer {SECRET}":
             return self._reply(401, {"error": "unauthorized"})
         url = urllib.parse.urlsplit(self.path)
@@ -286,7 +288,7 @@ def test_push_never_evicts_hosted_memories(tmp_path, gateway):
         s.add(f"local {i}")
     out = sync.push(s)
     assert (out["pushed"], out["held_back"], out["hosted_total"]) == (2, 3, 50)
-    assert "newest 50" in out["note"]
+    assert "handle is full" in out["note"]
     assert {m["id"] for m in gateway.remote} >= set(range(1, 49))  # nothing hosted was lost
     assert len(s.unpushed()) == 3  # held back, still waiting
 
@@ -310,3 +312,41 @@ def test_tags_survive_a_round_trip_to_another_device(tmp_path, gateway):
     b = Store(tmp_path / "b.db")
     sync.pull(b)
     assert [m["note"] for m in b.list(tag="alpha")] == ["tagged"]
+
+
+def test_push_refuses_an_unregistered_handle(tmp_path, gateway, monkeypatch):
+    monkeypatch.setenv("WINGMAN_HANDLE", "open")  # e.g. a typo of the real handle
+    s = Store(tmp_path / "m.db")
+    s.add("private plan")
+    with pytest.raises(RuntimeError, match="not registered"):
+        sync.push(s)
+    assert [x for x in gateway.seen if x[0] == "POST"] == []
+    assert len(s.unpushed()) == 1
+
+
+def test_push_probes_ownership_with_a_wrong_secret(tmp_path, gateway):
+    s = Store(tmp_path / "m.db")
+    s.add("n")
+    sync.push(s)
+    probes = [x for x in gateway.seen if x[0] == "GET" and x[2] != f"Bearer {SECRET}"]
+    assert len(probes) == 1 and SECRET not in probes[0][2]
+
+
+def test_identical_notes_pushed_together_link_in_order(tmp_path, gateway):
+    s = Store(tmp_path / "m.db")
+    x = s.add("twin", ["x"])
+    y = s.add("twin", ["y"])
+    sync.push(s)
+    sync.pull(s)
+    remote_tags = {m["id"]: m["tags"] for m in gateway.remote}
+    assert remote_tags[s.get(x["id"])["remote_id"]] == "x"
+    assert remote_tags[s.get(y["id"])["remote_id"]] == "y"
+
+
+def test_push_with_a_malformed_newest_item_is_a_clean_error(tmp_path, gateway, monkeypatch):
+    monkeypatch.setattr(sync, "_require_owned", lambda cfg: None)
+    monkeypatch.setattr(sync, "_hosted", lambda cfg, limit: (1, [{"note": "no id"}]))
+    s = Store(tmp_path / "m.db")
+    s.add("n")
+    with pytest.raises(RuntimeError, match="unexpected reply"):
+        sync.push(s)

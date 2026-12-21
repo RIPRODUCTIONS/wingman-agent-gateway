@@ -87,3 +87,20 @@ def test_oversized_single_memory_is_cut_to_budget(s):
     s.add("x" * 100_000)
     out = s.context(token_budget=10)
     assert len(out) < 80 and out.endswith("…")
+
+
+def test_rows_written_before_the_fts_index_are_indexed_on_open(tmp_path):
+    import sqlite3
+
+    from wingman_memory import store as store_mod
+
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)  # a file written by a build without FTS5
+    db.executescript(store_mod._SCHEMA)
+    db.execute("INSERT INTO memories(note, tags, created_at) VALUES ('kept from before', '', 'x')")
+    db.commit()
+    db.close()
+    s = Store(path)
+    assert [m["note"] for m in s.search("before")] == ["kept from before"]
+    assert s.delete(1) is True
+    assert s.search("before") == []

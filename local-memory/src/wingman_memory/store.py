@@ -89,8 +89,11 @@ class Store:
         cols = {r["name"] for r in self.db.execute("PRAGMA table_info(memories)")}
         if "push_floor" not in cols:  # files made by 0.1.0 before this column existed
             self.db.execute("ALTER TABLE memories ADD COLUMN push_floor INTEGER")
+        had_fts = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='memories_fts'").fetchone()
         try:
             self.db.executescript(_FTS)
+            if not had_fts:  # rows written before the index existed (e.g. by a build without FTS5)
+                self.db.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
             self.fts = True
         except sqlite3.OperationalError:  # SQLite built without FTS5: fall back to LIKE
             self.fts = False
