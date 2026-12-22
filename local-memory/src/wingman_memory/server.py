@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 try:  # mcp 2.x
     from mcp.server.mcpserver import MCPServer as _Server
 except ImportError:  # mcp 1.x
@@ -19,13 +21,16 @@ mcp = _Server(
     ),
 )
 _store: Store | None = None
+_store_lock = threading.Lock()
+_sync_lock = threading.Lock()  # two pushes at once would send the same memory twice
 
 
 def store() -> Store:
     global _store
-    if _store is None:
-        _store = Store()
-    return _store
+    with _store_lock:
+        if _store is None:
+            _store = Store()
+        return _store
 
 
 @mcp.tool()
@@ -84,7 +89,8 @@ def wingman_pull() -> dict:
     local file. Needs
     WINGMAN_HANDLE and WINGMAN_SECRET."""
     try:
-        return sync.pull(store())
+        with _sync_lock:
+            return sync.pull(store())
     except (sync.SyncNotConfigured, RuntimeError) as e:
         return {"error": str(e)}
 
@@ -96,7 +102,8 @@ def wingman_push(memory_ids: list[int] | None = None, force: bool = False) -> di
     unless force is true. The handle keeps its newest 50 memories, so anything that would push an
     older one off is held back and reported, never sent. Needs WINGMAN_HANDLE and WINGMAN_SECRET."""
     try:
-        return sync.push(store(), memory_ids, force=force)
+        with _sync_lock:
+            return sync.push(store(), memory_ids, force=force)
     except (sync.SyncNotConfigured, RuntimeError) as e:
         return {"error": str(e)}
 

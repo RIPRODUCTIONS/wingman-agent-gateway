@@ -35,6 +35,11 @@
           "description": "That handle's secret. Only needed for pull and push.",
           "isRequired": false,
           "isSecret": true
+        },
+        {
+          "name": "WINGMAN_BASE_URL",
+          "description": "Gateway address for pull and push. Default: https://agent.wingmanprotocol.com",
+          "isRequired": false
         }
       ]
     }

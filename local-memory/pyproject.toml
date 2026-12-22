@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,11 +8,12 @@ version = "0.1.0"
 description = "Local-first memory for AI agents: one SQLite file, an MCP server over stdio, optional sync to a Wingman Protocol handle."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["mcp>=1.30"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest==9.2.0", "ruff==0.17.8"]
 
 [project.scripts]
 wingman-memory = "wingman_memory.server:main"

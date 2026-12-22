@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_registry_entry_matches_the_package():
     entry = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
     toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    name = re.search(r'^name = "([^"]+)"', toml, re.M).group(1)
-    version = re.search(r'^version = "([^"]+)"', toml, re.M).group(1)
+    name = re.search(r'^name = "([^"]+)"', toml, re.MULTILINE).group(1)
+    version = re.search(r'^version = "([^"]+)"', toml, re.MULTILINE).group(1)
     package = entry["packages"][0]
     assert (package["identifier"], package["version"]) == (name, version)
     assert entry["version"] == version
