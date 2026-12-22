@@ -1,5 +1,7 @@
 # wingman-memory: local-first memory for AI agents
 
+<!-- mcp-name: io.github.RIPRODUCTIONS/wingman-memory -->
+
 An MCP server over stdio that gives your agent durable memory in **one SQLite file on your machine**. It works offline and needs no account. Nothing leaves the machine unless you turn sync on.
 
 - **Local by default.** Memories live in `~/.wingman/memory.db` (or `WINGMAN_MEMORY_DB`). Copy the file to back it up; delete it to forget everything.
@@ -9,7 +11,7 @@ An MCP server over stdio that gives your agent durable memory in **one SQLite fi
 ## Install
 
 ```bash
-pipx install "git+https://github.com/RIPRODUCTIONS/wingman-agent-gateway#subdirectory=local-memory"
+pipx install wingman-memory
 ```
 
 ### Claude Code

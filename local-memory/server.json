@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.RIPRODUCTIONS/wingman-memory",
+  "title": "Wingman Memory",
+  "description": "Local-first memory for AI agents: one SQLite file, offline, optional sync to a Wingman handle.",
+  "version": "0.1.0",
+  "websiteUrl": "https://wingmanprotocol.com",
+  "repository": {
+    "url": "https://github.com/RIPRODUCTIONS/wingman-agent-gateway",
+    "source": "github",
+    "subfolder": "local-memory"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "wingman-memory",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "WINGMAN_MEMORY_DB",
+          "description": "Path of the SQLite file. Default: ~/.wingman/memory.db",
+          "isRequired": false
+        },
+        {
+          "name": "WINGMAN_HANDLE",
+          "description": "Your Wingman handle. Only needed for pull and push.",
+          "isRequired": false
+        },
+        {
+          "name": "WINGMAN_SECRET",
+          "description": "That handle's secret. Only needed for pull and push.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
