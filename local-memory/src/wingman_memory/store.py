@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 from pathlib import Path
 
 DEFAULT_DB = Path.home() / ".wingman" / "memory.db"
@@ -77,11 +79,32 @@ def _fts_query(text: str) -> str:
     return " OR ".join(f'"{w}"' for w in words)
 
 
+def _locked(method):
+    """One operation at a time. mcp 2.x runs tool calls on several threads, and they share this
+    connection: without the lock, a parallel save can fail or return another memory's id.
+    A failed write is rolled back: left open, it would block this server's later saves once
+    another app wrote to the same file."""
+
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._lock:
+            try:
+                return method(self, *args, **kwargs)
+            except BaseException:
+                self.db.rollback()
+                raise
+
+    return call
+
+
 class Store:
     def __init__(self, path: str | os.PathLike | None = None):
         p = Path(path or os.environ.get("WINGMAN_MEMORY_DB") or DEFAULT_DB).expanduser()
-        p.parent.mkdir(parents=True, exist_ok=True)
+        p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if str(p) != ":memory:":  # a new file is readable by its owner only; an old one is left as is
+            os.close(os.open(p, os.O_CREAT | os.O_RDWR, 0o600))
         self.path = p
+        self._lock = threading.RLock()  # re-entrant: some operations call others
         self.db = sqlite3.connect(str(p), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -100,6 +123,7 @@ class Store:
         self.db.commit()
 
     # ── writes ────────────────────────────────────────────────────────────────────────────
+    @_locked
     def add(self, note: str, tags=None, *, source="local", remote_id=None, created_at=None) -> dict:
         note = (note or "").strip()
         if not note:
@@ -111,17 +135,20 @@ class Store:
         self.db.commit()
         return self.get(cur.lastrowid)
 
+    @_locked
     def delete(self, memory_id: int) -> bool:
         cur = self.db.execute("DELETE FROM memories WHERE id=?", (int(memory_id),))
         self.db.commit()
         return cur.rowcount > 0
 
+    @_locked
     def mark_pushed(self, memory_id: int, floor: int | None = None) -> None:
         self.db.execute(
             "UPDATE memories SET pushed_at=?, push_floor=? WHERE id=?", (_now(), floor, int(memory_id))
         )
         self.db.commit()
 
+    @_locked
     def upsert_remote(self, remote_id: int, note: str, tags, created_at: str | None) -> bool:
         """Insert a memory pulled from Wingman unless that remote id is already here. True = new."""
         if self.db.execute("SELECT 1 FROM memories WHERE remote_id=?", (remote_id,)).fetchone():
@@ -155,10 +182,12 @@ class Store:
         return True
 
     # ── reads ─────────────────────────────────────────────────────────────────────────────
+    @_locked
     def get(self, memory_id: int) -> dict | None:
         row = self.db.execute("SELECT * FROM memories WHERE id=?", (int(memory_id),)).fetchone()
         return _row(row) if row else None
 
+    @_locked
     def list(self, limit: int = 20, tag: str | None = None) -> list[dict]:
         limit = max(1, min(int(limit), 500))
         if tag:
@@ -171,12 +200,14 @@ class Store:
             rows = self.db.execute("SELECT * FROM memories ORDER BY id DESC LIMIT ?", (limit,))
         return [_row(r) for r in rows]
 
+    @_locked
     def unpushed(self) -> list[dict]:
         rows = self.db.execute(
             "SELECT * FROM memories WHERE source='local' AND pushed_at IS NULL ORDER BY id"
         )
         return [_row(r) for r in rows]
 
+    @_locked
     def search(self, query: str, limit: int = 10, token_budget: int = 1000) -> list[dict]:
         limit = max(1, min(int(limit), 100))
         q = _fts_query(query or "")
@@ -197,12 +228,14 @@ class Store:
             )
         return _within_budget([_row(r) for r in rows], token_budget)
 
+    @_locked
     def context(self, token_budget: int = 800) -> str:
         """Newest memories first, as compact lines, cut to the token budget: a cold-start handoff."""
         items = _within_budget(self.list(limit=200), token_budget)
         lines = [f"- [{m['id']}] {m['note']}" + (f" (tags: {m['tags']})" if m["tags"] else "") for m in items]
         return "\n".join(lines) if lines else "(no memories yet)"
 
+    @_locked
     def stats(self) -> dict:
         n = self.db.execute("SELECT count(*) FROM memories").fetchone()[0]
         unpushed = len(self.unpushed())
