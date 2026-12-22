@@ -60,6 +60,18 @@ def test_parallel_pushes_do_not_overlap(tmp_path, monkeypatch):
     assert overlaps == [0] * 8
 
 
+def test_a_failed_write_does_not_block_later_saves(tmp_path):
+    # Two apps share one file by default, so each has its own connection to it.
+    a, b = Store(tmp_path / "m.db"), Store(tmp_path / "m.db")
+    with pytest.raises(OverflowError):
+        a.delete(10**20)
+    assert a.db.in_transaction is False
+    a.list()
+    b.add("from the other app")
+    assert a.add("still works")["note"] == "still works"
+    assert [m["note"] for m in a.list()] == ["still works", "from the other app"]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_a_new_memory_file_is_private(tmp_path):
     path = tmp_path / "new" / "m.db"

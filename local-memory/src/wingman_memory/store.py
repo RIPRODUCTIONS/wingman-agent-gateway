@@ -81,12 +81,18 @@ def _fts_query(text: str) -> str:
 
 def _locked(method):
     """One operation at a time. mcp 2.x runs tool calls on several threads, and they share this
-    connection: without the lock, a parallel save can fail or return another memory's id."""
+    connection: without the lock, a parallel save can fail or return another memory's id.
+    A failed write is rolled back: left open, it would block this server's later saves once
+    another app wrote to the same file."""
 
     @wraps(method)
     def call(self, *args, **kwargs):
         with self._lock:
-            return method(self, *args, **kwargs)
+            try:
+                return method(self, *args, **kwargs)
+            except BaseException:
+                self.db.rollback()
+                raise
 
     return call
 
