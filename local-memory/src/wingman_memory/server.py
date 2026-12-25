@@ -98,7 +98,7 @@ def wingman_pull() -> dict:
 @mcp.tool()
 def wingman_push(memory_ids: list[int] | None = None, force: bool = False) -> dict:
     """Send local memories to your Wingman handle (POST /remember). Default: every local memory
-    not pushed yet. Given ids, memories that came from Wingman or were already pushed are skipped
+    not pushed yet (an empty list sends nothing). Given ids, memories that came from Wingman or were already pushed are skipped
     unless force is true. The handle keeps its newest 50 memories, so anything that would push an
     older one off is held back and reported, never sent. Needs WINGMAN_HANDLE and WINGMAN_SECRET."""
     try:
