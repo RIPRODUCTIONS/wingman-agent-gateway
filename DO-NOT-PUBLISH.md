@@ -1,23 +1,10 @@
 # Do not publish `server.json` from this directory
 
-`server.json` here is a stale **v1.3.0** copy that declares the MCP namespace
-`com.wingmanprotocol/agent-gateway`.
+`server.json` here is an old copy, **version 1.5.1**, of the gateway's entry in the Official MCP Registry
+(`com.wingmanprotocol.agent/gateway`). On 2026-12-24 the registry's latest version was **1.7.1**, and that entry
+points to `https://agent.wingmanprotocol.com/mcp`; this file still names an older address.
 
-The publishing token grants `com.wingmanprotocol.agent/*`, so this name is **out of
-scope**. Publishing this file would not update the existing registry entry — it would
-attempt to mint a **second, unrelated** entry that cannot be withdrawn afterwards.
+The current file is kept with the hosted service, outside this repository. This copy is kept only for reference.
 
-**The real publish artifact is:**
-
-    /opt/sovereign/revenue/agent_gateway/server.registry.json
-
-which is live in the Official MCP Registry at **v1.6.0** (published 2026-09-11,
-`isLatest` confirmed) under the correct name `com.wingmanprotocol.agent/gateway`.
-
-Procedure and auth steps: `revenue/agent_gateway/DISTRIBUTION.md`, "Registry / index
-presence", item 1.
-
-This directory is kept only as a historical checkout. Prefer the `/opt/sovereign`
-canonical tree.
-
-— 2026-09-12
+`local-memory/server.json` is a different entry (`io.github.RIPRODUCTIONS/wingman-memory`). That one is current, and
+the `publish-local-memory` workflow publishes it.

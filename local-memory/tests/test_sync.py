@@ -358,3 +358,18 @@ def test_pull_refuses_an_unregistered_handle(tmp_path, gateway, monkeypatch):
     with pytest.raises(RuntimeError, match="Not pulling"):
         sync.pull(s)
     assert s.list() == []
+
+
+def test_push_with_an_empty_id_list_sends_nothing(tmp_path, gateway):
+    s = Store(tmp_path / "m.db")
+    s.add("private: never chosen for the handle")
+    out = sync.push(s, [])
+    assert out["pushed"] == 0
+    assert [r for r in gateway.seen if r[0] == "POST"] == []
+
+
+def test_push_sends_an_id_given_twice_only_once(tmp_path, gateway):
+    s = Store(tmp_path / "m.db")
+    m = s.add("once")
+    assert sync.push(s, [m["id"], m["id"]])["pushed"] == 1
+    assert len([r for r in gateway.seen if r[0] == "POST"]) == 1

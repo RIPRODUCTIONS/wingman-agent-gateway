@@ -40,25 +40,42 @@ def _req(path, payload=None, token=None, method=None):
             return json.load(r)
     except urllib.error.HTTPError as e:
         return {"_http_error": e.code, "detail": e.read().decode(errors="replace")}
+    except (OSError, ValueError) as e:  # unreachable, timed out, or not a JSON reply
+        raise SystemExit(f"no usable answer from {BASE}{path.split('?')[0]}: {e}") from None
+
+
+def _need(reply, key, doing):
+    """The field this step can't go on without; if the gateway refused, stop and say why."""
+    if key not in reply:
+        why = f"HTTP {reply['_http_error']}: {reply['detail'][:300]}" if "_http_error" in reply else reply
+        raise SystemExit(f"{doing} failed: {why}")
+    return reply[key]
+
+
+def _ok(reply, doing):
+    if "_http_error" in reply:
+        raise SystemExit(f"{doing} failed: HTTP {reply['_http_error']}: {reply['detail'][:300]}")
+    return reply
 
 
 def main():
-    _KEY["v"] = _req("/keys/issue", {"email": "you@example.com", "tier": "free"})["api_key"]
+    _KEY["v"] = _need(
+        _req("/keys/issue", {"email": "you@example.com", "tier": "free"}), "api_key", "issuing a key"
+    )
     reg = _req("/agents/register", {"handle": "vault-demo", "auto_suffix": True})
-    handle, secret = reg["handle"], reg["secret"]
+    handle, secret = _need(reg, "handle", "registering"), _need(reg, "secret", "registering")
     print(f"registered as: {handle}")
 
     # 1. Store a credential ONCE (encrypted at rest). The entry NAME is plaintext — never
     #    put a secret in it; the value is what gets encrypted.
-    _req("/vault",
-         {"handle": handle, "name": "demo-site",
-          "value": {"username": "octocat", "password": "s3cr3t-pw"},
-          "metadata": {"site": "example.com"}},
-         token=secret)
+    entry = {"handle": handle, "name": "demo-site",
+             "value": {"username": "octocat", "password": "s3cr3t-pw"},
+             "metadata": {"site": "example.com"}}
+    _ok(_req("/vault", entry, token=secret), "storing the credential")
 
     # 2. List — names + metadata only; values are NEVER returned here.
     listing = _req(f"/vault?handle={handle}", token=secret)
-    print("vault entries (no values):", [e["name"] for e in listing["entries"]])
+    print("vault entries (no values):", [e["name"] for e in _need(listing, "entries", "listing the vault")])
 
     # 3a. vault_login — the ZERO-EXPOSURE browser path (MCP). You browse_open a login page,
     #     snapshot it for @eN refs, then map each form field to a vault entry[:field]. The
@@ -74,10 +91,11 @@ def main():
 
     # 3b. vault_get — the explicit path, for when YOU need the secret (e.g. an API header).
     got = _req(f"/vault/demo-site?handle={handle}", token=secret)
-    print("retrieved (explicit, for your own use):", got["value"]["username"], "+ <password hidden>")
+    value = _need(got, "value", "reading the credential")
+    print("retrieved (explicit, for your own use):", value["username"], "+ <password hidden>")
 
     # 4. Clean up the demo entry.
-    _req(f"/vault/demo-site?handle={handle}", token=secret, method="DELETE")
+    _ok(_req(f"/vault/demo-site?handle={handle}", token=secret, method="DELETE"), "deleting the entry")
     print("done — entry deleted.")
 
 

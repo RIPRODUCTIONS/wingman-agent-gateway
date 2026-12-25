@@ -56,5 +56,5 @@ A free handle: `POST https://agent.wingmanprotocol.com/agents/register` (see [/s
 
 ```bash
 cd local-memory && python -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]" && pytest -q && ruff check .
+pip install -e ".[dev]" && pytest -q && ruff check .   # or, from the repository root: scripts/check.sh
 ```

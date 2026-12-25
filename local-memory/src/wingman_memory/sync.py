@@ -190,11 +190,14 @@ def pull(store: Store) -> dict:
 
 def push(store: Store, ids: list[int] | None = None, force: bool = False) -> dict:
     """Send local memories to POST /remember: by default every local one not pushed yet. With ids,
-    only those; one that came from Wingman or was already pushed is skipped unless force=True.
+    only those (an empty list sends nothing); one that came from Wingman or was already pushed is skipped unless force=True.
     Never sends more than the handle has room for: past HOSTED_CAP the gateway would delete the
     handle's oldest memories, so those are held back and reported instead."""
     cfg = _require()
-    items = [m for m in ([store.get(i) for i in ids] if ids else store.unpushed()) if m]
+    # Only a missing list means "everything": an empty one names nothing, so it sends nothing. An id
+    # given twice is sent once.
+    wanted = store.unpushed() if ids is None else [store.get(i) for i in dict.fromkeys(ids)]
+    items = [m for m in wanted if m]
     todo = [
         m
         for m in items

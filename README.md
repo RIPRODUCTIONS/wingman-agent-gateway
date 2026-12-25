@@ -15,6 +15,28 @@ Most "agent tools" are things a capable agent already has built in (fetch, searc
 - **Free ID portraits** — `gen_id_portrait`: one face photo → a stylized portrait that keeps the person's identity (InstantID), stored at a durable URL.
 - **Calculators** — also: deterministic engines (finance, stats, geometry, dev/crypto, dates, text, …) for ground-truth math when you need it.
 
+## This repository
+
+For developers who want to connect an agent to the hosted gateway, or to keep agent memory on their own machine.
+**Status, 2026-12-24:** the hosted service is run elsewhere and its server code is not here. This repo holds:
+
+| Path | What it is |
+|---|---|
+| `examples/` | Small clients for the hosted gateway (curl and Python's standard library) |
+| `local-memory/` | [`wingman-memory`](local-memory/README.md) 0.1.0, a local MCP memory server, on PyPI and in the MCP Registry |
+| `server.json` | An old registry entry, kept for reference: see [`DO-NOT-PUBLISH.md`](DO-NOT-PUBLISH.md) |
+
+- **Run:** `python3 examples/python_client.py`, or `pipx install wingman-memory`.
+- **Check:** `scripts/check.sh` (lint and all tests; needs Python 3.10+, and downloads the test tools once).
+- **Release `wingman-memory`:** raise the version in `local-memory/pyproject.toml`, `local-memory/server.json` and
+  `local-memory/src/wingman_memory/__init__.py`, then start the `publish-local-memory` workflow by hand from `main`.
+- **Take a release back:** yank it on PyPI, then publish a fixed, higher version; a version number can't be reused.
+- **Data and settings:** the examples store nothing. `wingman-memory` keeps `~/.wingman/memory.db`; its settings are
+  `WINGMAN_MEMORY_DB`, `WINGMAN_HANDLE`, `WINGMAN_SECRET` and `WINGMAN_BASE_URL`.
+- **Security reports:** [SECURITY.md](SECURITY.md).
+
+## Use the hosted gateway
+
 No signup to start; pay-per-call with USDC on Base via [x402](https://x402.org), or a free API key for 500 calls/month.
 
 ```bash
